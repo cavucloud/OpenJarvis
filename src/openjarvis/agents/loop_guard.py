@@ -40,7 +40,10 @@ class LoopGuardConfig:
 
     enabled: bool = True
     max_identical_calls: int = 3  # SHA-256 of (tool_name, arguments)
-    ping_pong_window: int = 6  # detect A-B-A-B cycling
+    # A repeating two- or three-tool pattern must fill this many calls to count
+    # as a loop. Alternating two tools is normal work (read a file, patch it,
+    # read the next), so the window is long; identical calls are caught sooner.
+    ping_pong_window: int = 24
     # Tool-call budget per run (see _default_poll_tool_budget).
     poll_tool_budget: int = field(default_factory=_default_poll_tool_budget)
     max_context_messages: int = 100  # context overflow threshold
@@ -255,13 +258,17 @@ class LoopGuard:
         """Detect repeating patterns in tool call sequence."""
         seq = list(self._tool_sequence)
         n = len(seq)
-        # Check for period-2 pattern (A-B-A-B)
+        # The whole window must repeat with period 2 (A-B-A-B...) or 3.
+        window = max(self._config.ping_pong_window, 4)
+        if n < window:
+            return False
+        tail = seq[-window:]
         for period in (2, 3):
-            if n >= period * 2:
-                tail = seq[-period * 2 :]
-                pattern = tail[:period]
-                if all(tail[i] == pattern[i % period] for i in range(len(tail))):
-                    return True
+            pattern = tail[:period]
+            if len(set(pattern)) < 2:
+                continue
+            if all(tail[i] == pattern[i % period] for i in range(window)):
+                return True
         return False
 
     def _emit_triggered(self, reason_type: str, tool_name: str) -> None:
