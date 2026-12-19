@@ -3,11 +3,35 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
 
 from openjarvis.core.events import EventBus, EventType
+
+
+_DEFAULT_POLL_TOOL_BUDGET = 100
+_POLL_BUDGET_ENV = "OPENJARVIS_LOOP_GUARD_POLL_BUDGET"
+
+
+def _default_poll_tool_budget() -> int:
+    """Default tool-call budget per run, overridable from the environment.
+
+    The budget is not limited to polling tools: the Rust guard counts every
+    tool call in a run against it, and the Python fallback counts every call
+    per tool name. The old default of 5 therefore stopped ordinary multi-step
+    work (read several files, then write) after five tool calls. 100 matches
+    the default of the Rust binding.
+    """
+    raw = os.environ.get(_POLL_BUDGET_ENV, "").strip()
+    if not raw:
+        return _DEFAULT_POLL_TOOL_BUDGET
+    try:
+        value = int(raw)
+    except ValueError:
+        return _DEFAULT_POLL_TOOL_BUDGET
+    return value if value > 0 else _DEFAULT_POLL_TOOL_BUDGET
 
 
 @dataclass(slots=True)
@@ -17,7 +41,8 @@ class LoopGuardConfig:
     enabled: bool = True
     max_identical_calls: int = 3  # SHA-256 of (tool_name, arguments)
     ping_pong_window: int = 6  # detect A-B-A-B cycling
-    poll_tool_budget: int = 5  # max calls to same polling tool
+    # Tool-call budget per run (see _default_poll_tool_budget).
+    poll_tool_budget: int = field(default_factory=_default_poll_tool_budget)
     max_context_messages: int = 100  # context overflow threshold
     warn_before_block: bool = True  # warn on first cycle, block on second
 
