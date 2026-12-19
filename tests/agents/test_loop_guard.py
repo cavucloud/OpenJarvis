@@ -187,3 +187,16 @@ class TestLoopGuard:
             guard.check_call("x", '{"a": 1}')
         # Guard is still created but check_call still works
         # (the enabled flag is checked at the ToolUsingAgent level)
+
+
+def test_poll_budget_default_and_env_override(monkeypatch):
+    from openjarvis.agents.loop_guard import LoopGuardConfig
+
+    monkeypatch.delenv("OPENJARVIS_LOOP_GUARD_POLL_BUDGET", raising=False)
+    assert LoopGuardConfig().poll_tool_budget == 100
+    monkeypatch.setenv("OPENJARVIS_LOOP_GUARD_POLL_BUDGET", "40")
+    assert LoopGuardConfig().poll_tool_budget == 40
+    for bad in ("0", "-3", "many"):
+        monkeypatch.setenv("OPENJARVIS_LOOP_GUARD_POLL_BUDGET", bad)
+        assert LoopGuardConfig().poll_tool_budget == 100
+    assert LoopGuardConfig(poll_tool_budget=7).poll_tool_budget == 7
