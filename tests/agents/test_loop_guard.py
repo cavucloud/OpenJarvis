@@ -73,7 +73,8 @@ class TestLoopGuard:
         guard, bus = self._make_guard(max_identical_calls=2)
         v1 = guard.check_call("calc", '{"x": 1}')
         assert not v1.blocked
-        # Rust backend uses a HashSet — blocks on the second identical call
+        # The same call may repeat max_identical_calls times on both backends.
+        assert not guard.check_call("calc", '{"x": 1}').blocked
         v2 = guard.check_call("calc", '{"x": 1}')
         assert v2.blocked
         assert "identical" in v2.reason.lower()
@@ -200,3 +201,18 @@ def test_poll_budget_default_and_env_override(monkeypatch):
         monkeypatch.setenv("OPENJARVIS_LOOP_GUARD_POLL_BUDGET", bad)
         assert LoopGuardConfig().poll_tool_budget == 100
     assert LoopGuardConfig(poll_tool_budget=7).poll_tool_budget == 7
+
+
+@pytest.mark.parametrize("backend", ["python", "rust"])
+def test_alternating_two_tools_is_allowed_below_the_window(backend):
+    from openjarvis.agents.loop_guard import LoopGuard, LoopGuardConfig
+
+    guard = LoopGuard(LoopGuardConfig(warn_before_block=False))
+    if backend == "python":
+        guard._rust_impl = None
+    elif guard._rust_impl is None:
+        pytest.skip("Rust extension unavailable")
+    # Ten files read and patched in turn: 20 alternating calls, all different.
+    for i in range(20):
+        tool = ("file_read", "apply_patch")[i % 2]
+        assert not guard.check_call(tool, str(i)).blocked, i

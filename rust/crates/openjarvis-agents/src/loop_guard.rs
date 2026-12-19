@@ -1,11 +1,11 @@
 //! Loop guard — detect and prevent agent loops.
 
 use sha2::{Digest, Sha256};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
-#[allow(dead_code)]
 pub struct LoopGuard {
-    seen_hashes: HashSet<String>,
+    /// How many times each (tool, arguments) call has been seen in this run.
+    call_counts: HashMap<String, usize>,
     recent_calls: VecDeque<String>,
     poll_budget: usize,
     poll_count: usize,
@@ -16,7 +16,7 @@ pub struct LoopGuard {
 impl LoopGuard {
     pub fn new(max_identical: usize, max_ping_pong: usize, poll_budget: usize) -> Self {
         Self {
-            seen_hashes: HashSet::new(),
+            call_counts: HashMap::new(),
             recent_calls: VecDeque::new(),
             poll_budget,
             poll_count: 0,
@@ -29,32 +29,34 @@ impl LoopGuard {
     pub fn check(&mut self, tool_name: &str, arguments: &str) -> Option<String> {
         let hash = self.hash_call(tool_name, arguments);
 
-        // Check identical calls
-        if self.seen_hashes.contains(&hash) {
+        // Check identical calls: the same call may repeat up to `max_identical` times.
+        let count = self.call_counts.entry(hash).or_insert(0);
+        *count += 1;
+        if *count > self.max_identical {
             return Some(format!(
-                "Loop detected: identical call to '{tool_name}' with same arguments"
+                "Loop detected: identical call to '{tool_name}' with same arguments \
+                 repeated {} times (max {})",
+                *count, self.max_identical
             ));
         }
-        self.seen_hashes.insert(hash);
 
-        // Check ping-pong pattern (A-B-A-B)
+        // Check ping-pong pattern: two different tools strictly alternating for
+        // `max_ping_pong` full repetitions (A-B repeated `max_ping_pong` times).
+        let window = self.max_ping_pong.max(2) * 2;
         self.recent_calls.push_back(tool_name.to_string());
-        if self.recent_calls.len() > self.max_ping_pong * 2 {
+        if self.recent_calls.len() > window {
             self.recent_calls.pop_front();
         }
 
-        if self.recent_calls.len() >= 4 {
-            let len = self.recent_calls.len();
+        if self.recent_calls.len() == window {
             let calls: Vec<&String> = self.recent_calls.iter().collect();
-            if len >= 4
-                && calls[len - 1] == calls[len - 3]
-                && calls[len - 2] == calls[len - 4]
-                && calls[len - 1] != calls[len - 2]
-            {
+            let alternating =
+                calls[0] != calls[1] && (2..window).all(|i| calls[i] == calls[i - 2]);
+            if alternating {
                 return Some(format!(
                     "Ping-pong loop detected between '{}' and '{}'",
-                    calls[len - 1],
-                    calls[len - 2]
+                    calls[window - 1],
+                    calls[window - 2]
                 ));
             }
         }
@@ -72,7 +74,7 @@ impl LoopGuard {
     }
 
     pub fn reset(&mut self) {
-        self.seen_hashes.clear();
+        self.call_counts.clear();
         self.recent_calls.clear();
         self.poll_count = 0;
     }
@@ -105,9 +107,12 @@ mod tests {
 
     #[test]
     fn test_identical_call_detection() {
-        let mut guard = LoopGuard::default();
+        let mut guard = LoopGuard::new(2, 4, 100);
         assert!(guard.check("calc", r#"{"expr":"2+2"}"#).is_none());
-        assert!(guard.check("calc", r#"{"expr":"2+2"}"#).is_some());
+        assert!(guard.check("calc", r#"{"expr":"2+2"}"#).is_none());
+        let result = guard.check("calc", r#"{"expr":"2+2"}"#);
+        assert!(result.is_some());
+        assert!(result.unwrap().contains("identical"));
     }
 
     #[test]
@@ -119,13 +124,34 @@ mod tests {
 
     #[test]
     fn test_ping_pong_detection() {
-        let mut guard = LoopGuard::new(100, 4, 100);
+        let mut guard = LoopGuard::new(100, 2, 100);
         assert!(guard.check("tool_a", "1").is_none());
         assert!(guard.check("tool_b", "2").is_none());
         assert!(guard.check("tool_a", "3").is_none());
         let result = guard.check("tool_b", "4");
         assert!(result.is_some());
         assert!(result.unwrap().contains("Ping-pong"));
+    }
+
+    #[test]
+    fn test_ping_pong_needs_full_repetitions() {
+        // Reading and patching several files alternates two tools without looping.
+        let mut guard = LoopGuard::new(100, 4, 100);
+        for i in 0..7 {
+            let tool = if i % 2 == 0 { "file_read" } else { "apply_patch" };
+            assert!(guard.check(tool, &i.to_string()).is_none(), "call {i}");
+        }
+        assert!(guard.check("apply_patch", "7").unwrap().contains("Ping-pong"));
+    }
+
+    #[test]
+    fn test_alternation_broken_by_third_tool_is_ok() {
+        let mut guard = LoopGuard::new(100, 2, 100);
+        assert!(guard.check("tool_a", "1").is_none());
+        assert!(guard.check("tool_b", "2").is_none());
+        assert!(guard.check("tool_c", "3").is_none());
+        assert!(guard.check("tool_a", "4").is_none());
+        assert!(guard.check("tool_b", "5").is_none());
     }
 
     #[test]
