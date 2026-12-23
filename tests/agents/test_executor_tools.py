@@ -142,6 +142,43 @@ def test_executor_runs_with_tools_from_config(tmp_path):
     mgr.close()
 
 
+@pytest.mark.parametrize("agent_type", ["simple", "orchestrator", "monitor_operative"])
+@pytest.mark.parametrize("effort", ["low", None])
+def test_executor_forwards_reasoning_effort(tmp_path, agent_type, effort):
+    """config.reasoning_effort reaches the engine; unset sends nothing."""
+
+    from openjarvis.agents.monitor_operative import MonitorOperativeAgent
+    from openjarvis.agents.orchestrator import OrchestratorAgent
+    from openjarvis.agents.simple import SimpleAgent
+
+    classes = {
+        "simple": SimpleAgent,
+        "orchestrator": OrchestratorAgent,
+        "monitor_operative": MonitorOperativeAgent,
+    }
+    AgentRegistry.register_value(agent_type, classes[agent_type])
+
+    class _KwargsEngine(FakeEngine):
+        def generate(self, messages, **kwargs):
+            self.seen.append(kwargs)
+            return super().generate(messages, **kwargs)
+
+    engine = _KwargsEngine([{"content": "done"}])
+    engine.seen = []
+    manager = AgentManager(db_path=str(tmp_path / "agents.db"))
+    executor = AgentExecutor(manager=manager, event_bus=EventBus())
+    executor.set_system(FakeSystem(engine=engine))
+    config = {"model": "fake"}
+    if effort:
+        config["reasoning_effort"] = effort
+    agent = manager.create_agent(name="effort", agent_type=agent_type, config=config)
+
+    executor.execute_tick(agent["id"])
+
+    assert engine.seen
+    assert {k.get("reasoning_effort") for k in engine.seen} == {effort}
+
+
 def test_executor_handles_missing_tools(tmp_path):
     """Executor should not crash if tool names don't exist in registry."""
     _register_agent()

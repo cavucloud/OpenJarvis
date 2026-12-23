@@ -257,8 +257,12 @@ async def test_stream_full_anthropic_content():
         model="claude-sonnet-4-20250514",
         temperature=0.7,
         max_tokens=100,
+        reasoning_effort="low",
     ):
         result.append(sc)
+
+    sent = mock_anthropic.messages.stream.call_args.kwargs
+    assert sent["output_config"] == {"effort": "low"}
 
     # Should have text content and a finish reason
     content_chunks = [r for r in result if r.content is not None]

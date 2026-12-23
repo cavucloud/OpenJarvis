@@ -428,6 +428,11 @@ Managed agents share these MCP tools. An agent that names no MCP tool in its
 gets only the MCP tools it names. Set `config.mcp_tools = false` to give an
 agent none.
 
+A managed agent can also set `config.reasoning_effort` (for example `"low"`),
+which is passed to the engine with every model call. For Claude models on the
+`cloud` engine it becomes `output_config.effort`; the accepted levels depend on
+the model.
+
 ---
 
 ### `[tools.weather]` — Native Weather Tool

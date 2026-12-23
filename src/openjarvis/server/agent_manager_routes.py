@@ -498,6 +498,7 @@ _SAMPLER_PARAM_KEYS = (
     "repetition_penalty",
     "frequency_penalty",
     "presence_penalty",
+    "reasoning_effort",
 )
 
 

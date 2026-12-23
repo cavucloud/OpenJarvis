@@ -374,6 +374,16 @@ def _annotate_anthropic_cache(messages: list[dict]) -> list[dict]:
     return result
 
 
+def _anthropic_effort_kwargs(options: Dict[str, Any]) -> Dict[str, Any]:
+    """Translate ``reasoning_effort`` to Anthropic's ``output_config.effort``.
+
+    The value is not checked here: the accepted levels depend on the model, and
+    the API rejects an unknown one with an error that lists them.
+    """
+    effort = options.get("reasoning_effort")
+    return {"output_config": {"effort": effort}} if effort else {}
+
+
 def _convert_tools_to_anthropic(
     openai_tools: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
@@ -772,6 +782,7 @@ class CloudEngine(InferenceEngine):
             create_kwargs["extra_body"] = {"temperature": temperature}
         if system_text:
             create_kwargs["system"] = system_text
+        create_kwargs.update(_anthropic_effort_kwargs(kwargs))
 
         # Convert and pass tools in Anthropic format
         raw_tools = kwargs.pop("tools", None)
@@ -1449,6 +1460,7 @@ class CloudEngine(InferenceEngine):
             create_kwargs["extra_body"] = {"temperature": temperature}
         if system_text:
             create_kwargs["system"] = system_text
+        create_kwargs.update(_anthropic_effort_kwargs(kwargs))
         with self._anthropic_client.messages.stream(**create_kwargs) as stream:
             for text in stream.text_stream:
                 yield text
@@ -1910,6 +1922,7 @@ class CloudEngine(InferenceEngine):
             create_kwargs["extra_body"] = {"temperature": temperature}
         if system_text:
             create_kwargs["system"] = system_text
+        create_kwargs.update(_anthropic_effort_kwargs(kwargs))
         raw_tools = kwargs.pop("tools", None)
         if raw_tools:
             create_kwargs["tools"] = _convert_tools_to_anthropic(raw_tools)
