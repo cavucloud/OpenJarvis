@@ -626,6 +626,15 @@ class AgentExecutor:
             agent_id=agent["id"],
         )
 
+        # Set after construction because most agent classes do not accept
+        # ``engine_options`` in ``__init__`` (as ``jarvis chat`` does).
+        effort = config.get("reasoning_effort")
+        if effort:
+            agent_instance._engine_options = {
+                **getattr(agent_instance, "_engine_options", {}),
+                "reasoning_effort": effort,
+            }
+
         logger.info(
             "Agent %s: tool wiring — %d tools resolved (%s), agent class %s",
             agent["name"],

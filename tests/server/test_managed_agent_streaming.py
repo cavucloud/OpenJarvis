@@ -104,6 +104,7 @@ class TestSamplerKwargs:
             "min_p": 0.05,
             "frequency_penalty": 0.2,
             "presence_penalty": 0.1,
+            "reasoning_effort": "low",
         }
         out = _sampler_kwargs(cfg)
         assert out == {
@@ -113,6 +114,7 @@ class TestSamplerKwargs:
             "min_p": 0.05,
             "frequency_penalty": 0.2,
             "presence_penalty": 0.1,
+            "reasoning_effort": "low",
         }
         # temperature/max_tokens are handled separately, not here.
         assert "temperature" not in out

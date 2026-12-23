@@ -127,6 +127,16 @@ class TestCloudEngineGenerate:
         assert result["content"] == "Greetings!"
         assert result["usage"]["prompt_tokens"] == 12
         assert result["usage"]["completion_tokens"] == 8
+        assert "output_config" not in fake_client.messages.create.call_args.kwargs
+
+        engine.generate(
+            [Message(role=Role.USER, content="Hi")],
+            model="claude-sonnet-5-5",
+            reasoning_effort="low",
+        )
+        sent = fake_client.messages.create.call_args.kwargs
+        assert sent["output_config"] == {"effort": "low"}
+        assert "reasoning_effort" not in sent
 
 
 class TestCloudEngineEmptyChoices:
