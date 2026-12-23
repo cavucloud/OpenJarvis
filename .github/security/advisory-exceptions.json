@@ -2,6 +2,20 @@
   "schema": 1,
   "exceptions": [
     {
+      "lockfile": "uv.lock",
+      "package": "pillow",
+      "version": "13.0.0",
+      "only_parents": {
+        "pdfplumber": "0.11.10"
+      },
+      "advisories": [
+        "GHSA-rr9w-vmjp-9cg9"
+      ],
+      "reason": "No patched Pillow release exists (advisory published 2026-12-22, affects <= 13.0.0). The finding is a hardware exception from integer division or modulo inside ImageMath expressions. Pillow is locked only as a pdfplumber dependency; OpenJarvis never calls ImageMath (its only direct PIL use is ImageGrab for screenshots), and pdfplumber does not evaluate ImageMath expressions. Upgrade and remove this exception as soon as Pillow ships a fix.",
+      "upstream": "https://github.com/advisories/GHSA-rr9w-vmjp-9cg9",
+      "expires": "2027-01-22"
+    },
+    {
       "lockfile": "frontend/src-tauri/Cargo.lock",
       "package": "zvariant",
       "version": "5.12.0",
