@@ -197,6 +197,80 @@ class TestLiteLLMEngineStream:
         assert fake_litellm.completion.call_count == 0
 
 
+class TestLiteLLMEngineFixedSampling:
+    """Claude models with fixed sampling must never receive ``temperature``."""
+
+    @staticmethod
+    def _fake_litellm() -> mock.MagicMock:
+        fake_resp = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="OK", tool_calls=None),
+                    finish_reason="stop",
+                )
+            ],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+            model="claude-opus-5-6",
+        )
+        fake = mock.MagicMock()
+        fake.completion.return_value = fake_resp
+        fake.completion_cost.return_value = 0.0
+        return fake
+
+    def _generate_kwargs(self, model: str, **extra: object) -> dict:
+        fake = self._fake_litellm()
+        with mock.patch.dict("sys.modules", {"litellm": fake}):
+            LiteLLMEngine().generate(
+                [Message(role=Role.USER, content="Hi")],
+                model=model,
+                temperature=0.3,
+                **extra,
+            )
+        return fake.completion.call_args.kwargs
+
+    def test_claude_5_drops_temperature(self) -> None:
+        for model in (
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "anthropic/claude-opus-5-6",
+        ):
+            assert "temperature" not in self._generate_kwargs(model)
+
+    def test_claude_5_drops_caller_sampling_overrides(self) -> None:
+        kwargs = self._generate_kwargs("claude-sonnet-5-6", top_p=0.9, top_k=5)
+        assert not {"temperature", "top_p", "top_k"} & kwargs.keys()
+
+    def test_other_models_keep_temperature(self) -> None:
+        for model in ("gpt-4o", "anthropic/claude-sonnet-4-20250514"):
+            assert self._generate_kwargs(model)["temperature"] == 0.3
+
+    def test_stream_claude_5_drops_temperature(self) -> None:
+        import asyncio
+
+        async def _chunks():
+            yield SimpleNamespace(
+                choices=[SimpleNamespace(delta=SimpleNamespace(content="OK"))]
+            )
+
+        fake = mock.MagicMock()
+        fake.acompletion = mock.AsyncMock(return_value=_chunks())
+        with mock.patch.dict("sys.modules", {"litellm": fake}):
+            engine = LiteLLMEngine()
+
+            async def collect() -> list[str]:
+                return [
+                    t
+                    async for t in engine.stream(
+                        [Message(role=Role.USER, content="Hi")],
+                        model="claude-opus-5-6",
+                        temperature=0.3,
+                    )
+                ]
+
+            assert asyncio.run(collect()) == ["OK"]
+        assert "temperature" not in fake.acompletion.call_args.kwargs
+
+
 class TestLiteLLMEngineListModels:
     def test_list_models_default(self) -> None:
         engine = LiteLLMEngine()

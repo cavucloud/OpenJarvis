@@ -155,7 +155,10 @@ class TestAgentEngineOptionsIsolation:
             "m",
             engine_options={"num_ctx": 8192, "evil": "payload"},
         )
-        assert _ALLOWED_ENGINE_OPTION_KEYS == frozenset({"num_ctx", "num_gpu"})
+        # reasoning_effort: fork addition for managed agents (config.reasoning_effort).
+        assert _ALLOWED_ENGINE_OPTION_KEYS == frozenset(
+            {"num_ctx", "num_gpu", "reasoning_effort"}
+        )
         agent._generate([Message(role=Role.USER, content="hi")])
         call_kwargs = engine.generate.call_args[1]
         assert "evil" not in call_kwargs
