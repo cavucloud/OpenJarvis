@@ -13,6 +13,24 @@ from openjarvis.engine._base import InferenceEngine, messages_to_dicts
 logger = logging.getLogger(__name__)
 
 
+def _fixed_sampling(model: str) -> bool:
+    """Whether *model* is a Claude model that rejects sampling parameters.
+
+    Claude Opus 4.7+ and the Claude 5 family accept only their default
+    sampling and reject ``temperature``. LiteLLM's ``drop_params`` only drops
+    a parameter its model table marks unsupported, and newer LiteLLM tables
+    list ``temperature`` for these models, so the engine drops it itself.
+    Accepts provider-qualified ids such as ``anthropic/claude-opus-5-6``.
+    """
+    from openjarvis.engine.cloud import _ANTHROPIC_FIXED_SAMPLING_PREFIXES
+
+    return model.rsplit("/", 1)[-1].startswith(_ANTHROPIC_FIXED_SAMPLING_PREFIXES)
+
+
+def _sampling_kwargs(model: str, temperature: float) -> Dict[str, Any]:
+    return {} if _fixed_sampling(model) else {"temperature": temperature}
+
+
 @EngineRegistry.register("litellm")
 class LiteLLMEngine(InferenceEngine):
     """Inference via LiteLLM — routes to any supported provider.
@@ -54,7 +72,7 @@ class LiteLLMEngine(InferenceEngine):
         call_kwargs: Dict[str, Any] = {
             "model": model,
             "messages": messages_to_dicts(messages),
-            "temperature": temperature,
+            **_sampling_kwargs(model, temperature),
             "max_tokens": max_tokens,
         }
         if self._api_base:
@@ -63,6 +81,9 @@ class LiteLLMEngine(InferenceEngine):
         if "tools" in kwargs:
             call_kwargs["tools"] = kwargs.pop("tools")
         call_kwargs.update(kwargs)
+        if _fixed_sampling(model):
+            for key in ("temperature", "top_p", "top_k"):
+                call_kwargs.pop(key, None)
 
         resp = litellm.completion(**call_kwargs)
 
@@ -117,13 +138,16 @@ class LiteLLMEngine(InferenceEngine):
         call_kwargs: Dict[str, Any] = {
             "model": model,
             "messages": messages_to_dicts(messages),
-            "temperature": temperature,
+            **_sampling_kwargs(model, temperature),
             "max_tokens": max_tokens,
             "stream": True,
         }
         if self._api_base:
             call_kwargs["api_base"] = self._api_base
         call_kwargs.update(kwargs)
+        if _fixed_sampling(model):
+            for key in ("temperature", "top_p", "top_k"):
+                call_kwargs.pop(key, None)
 
         # ``acompletion`` + ``async for``: the sync ``litellm.completion`` used
         # before made a blocking network call (and blocking per-chunk reads)
