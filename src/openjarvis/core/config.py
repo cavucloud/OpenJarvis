@@ -473,6 +473,19 @@ class LemonadeEngineConfig:
     host: str = "http://localhost:13305"
 
 
+@dataclass(slots=True)
+class LiteLLMEngineConfig:
+    """Per-engine config for LiteLLM.
+
+    LiteLLM cannot enumerate every model of every provider, so the engine
+    advertises ``[intelligence] default_model`` plus the extra ids listed in
+    ``models``. Only advertised ids appear in ``/v1/models`` (the model
+    picker) and are routed to LiteLLM by the multi-engine.
+    """
+
+    models: List[str] = field(default_factory=list)
+
+
 @dataclass
 class EngineConfig:
     """Inference engine settings with nested per-engine configs."""
@@ -491,6 +504,7 @@ class EngineConfig:
     afm: AfmEngineConfig = field(default_factory=AfmEngineConfig)
     gemma_cpp: GemmaCppEngineConfig = field(default_factory=GemmaCppEngineConfig)
     lemonade: LemonadeEngineConfig = field(default_factory=LemonadeEngineConfig)
+    litellm: LiteLLMEngineConfig = field(default_factory=LiteLLMEngineConfig)
 
     # Backward-compat properties for old flat attribute names
     @property

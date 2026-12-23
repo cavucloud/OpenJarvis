@@ -34,9 +34,11 @@ class LiteLLMEngine(InferenceEngine):
         *,
         api_base: str | None = None,
         default_model: str | None = None,
+        models: Sequence[str] | None = None,
     ) -> None:
         self._api_base = api_base
         self._default_model = default_model
+        self._models = [m for m in (models or ()) if m]
 
     def generate(
         self,
@@ -134,9 +136,12 @@ class LiteLLMEngine(InferenceEngine):
                 yield delta.content
 
     def list_models(self) -> List[str]:
-        if self._default_model:
-            return [self._default_model]
-        return []
+        """Advertise the default model first, then the extra configured ids."""
+        ids = [self._default_model] if self._default_model else []
+        for model in self._models:
+            if model not in ids:
+                ids.append(model)
+        return ids
 
     def health(self) -> bool:
         try:

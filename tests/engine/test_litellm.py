@@ -206,6 +206,17 @@ class TestLiteLLMEngineListModels:
         engine = LiteLLMEngine(default_model="anthropic/claude-sonnet-4-20250514")
         assert engine.list_models() == ["anthropic/claude-sonnet-4-20250514"]
 
+    def test_list_models_with_extra_models(self) -> None:
+        engine = LiteLLMEngine(
+            default_model="claude-opus-5-6",
+            models=["claude-sonnet-5-6", "claude-opus-5-6", ""],
+        )
+        assert engine.list_models() == ["claude-opus-5-6", "claude-sonnet-5-6"]
+
+    def test_list_models_extra_models_without_default(self) -> None:
+        engine = LiteLLMEngine(models=["claude-sonnet-5-6"])
+        assert engine.list_models() == ["claude-sonnet-5-6"]
+
 
 class TestLiteLLMEngineRegistry:
     def test_registry_key(self) -> None:
