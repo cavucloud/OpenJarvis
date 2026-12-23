@@ -10,7 +10,6 @@ from typing import Optional
 
 from openjarvis.core.events import EventBus, EventType
 
-
 _DEFAULT_POLL_TOOL_BUDGET = 100
 _POLL_BUDGET_ENV = "OPENJARVIS_LOOP_GUARD_POLL_BUDGET"
 
