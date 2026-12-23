@@ -39,9 +39,13 @@ def _make_engine(key: str, config: JarvisConfig) -> InferenceEngine:
 
     # LiteLLM cannot enumerate every model supported by every provider.  Its
     # list_models() contract therefore advertises the configured default
-    # model, which must be supplied when discovery constructs the engine.
+    # model plus ``[engine.litellm] models``, which must be supplied when
+    # discovery constructs the engine.
     if key == "litellm":
-        return cls(default_model=config.intelligence.default_model or None)
+        return cls(
+            default_model=config.intelligence.default_model or None,
+            models=list(config.engine.litellm.models),
+        )
 
     # gemma_cpp: pass config fields instead of host
     if key == "gemma_cpp":

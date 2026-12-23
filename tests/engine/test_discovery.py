@@ -150,6 +150,23 @@ class TestLiteLLMDiscovery:
 
         assert engine.list_models() == ["groq/llama-3.3-70b-versatile"]
 
+    def test_configured_extra_models_are_advertised(self, tmp_path) -> None:
+        """``[engine.litellm] models`` adds selectable ids after the default."""
+        from openjarvis.core.config import load_config
+
+        path = tmp_path / "config.toml"
+        path.write_text(
+            '[engine]\ndefault = "litellm"\n'
+            '[engine.litellm]\nmodels = ["claude-opus-5-6", "claude-sonnet-5-6"]\n'
+            '[intelligence]\ndefault_model = "claude-opus-5-6"\n'
+        )
+        cfg = load_config(path)
+        EngineRegistry.register_value("litellm", LiteLLMEngine)
+
+        engine = _make_engine("litellm", cfg)
+
+        assert engine.list_models() == ["claude-opus-5-6", "claude-sonnet-5-6"]
+
 
 class TestGetEngine:
     def test_fallback_when_default_unhealthy(self) -> None:
