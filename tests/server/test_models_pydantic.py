@@ -102,3 +102,47 @@ class TestChatMessage:
     def test_with_tool_call_id(self):
         msg = ChatMessage(role="tool", content="result", tool_call_id="abc")
         assert msg.tool_call_id == "abc"
+
+
+class TestChatMessageContentParts:
+    """``content`` may be a string or a list of OpenAI text parts."""
+
+    def test_string_unchanged(self):
+        assert ChatMessage(role="user", content="Hello").content == "Hello"
+
+    def test_text_parts_joined(self):
+        msg = ChatMessage(
+            role="user",
+            content=[
+                {"type": "text", "text": "Who are"},
+                {"type": "text", "text": "you?"},
+            ],
+        )
+        assert msg.content == "Who are\nyou?"
+
+    def test_single_text_part(self):
+        msg = ChatMessage(role="user", content=[{"type": "text", "text": "Hi"}])
+        assert msg.content == "Hi"
+
+    def test_empty_list(self):
+        assert ChatMessage(role="user", content=[]).content == ""
+
+    def test_none_becomes_empty_string(self):
+        msg = ChatMessage(role="assistant", content=None, tool_calls=[])
+        assert msg.content == ""
+
+    def test_image_part_rejected(self):
+        with pytest.raises(pydantic.ValidationError) as exc:
+            ChatMessage(
+                role="user",
+                content=[
+                    {"type": "text", "text": "What is this?"},
+                    {"type": "image_url", "image_url": {"url": "data:..."}},
+                ],
+            )
+        assert "unsupported content part type 'image_url'" in str(exc.value)
+
+    def test_non_dict_part_rejected(self):
+        with pytest.raises(pydantic.ValidationError) as exc:
+            ChatMessage(role="user", content=["bare string"])
+        assert "only 'text' parts are accepted" in str(exc.value)
