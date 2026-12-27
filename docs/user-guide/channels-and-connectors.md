@@ -35,7 +35,6 @@ OpenJarvis has two types of integrations:
 ### How it works
 
 - Someone texts your SendBlue number → SendBlue sends a webhook to your server
-- Agent replies "Message received! Working on it now..." instantly
 - Agent researches your data (15-60s) → sends the response as iMessage or SMS
 - iMessage (blue bubbles) for Apple devices, SMS (green) for Android — automatic
 

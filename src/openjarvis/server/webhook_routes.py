@@ -434,19 +434,12 @@ def create_webhook_router(
                 q["pending"] += 1
                 position = q["pending"]
 
-            # Immediate acknowledgment
-            if reply_channel:
-                if position > 1:
-                    reply_channel.send(
-                        from_number,
-                        f"Message received! Message {position} in"
-                        f" queue, will respond ASAP",
-                    )
-                else:
-                    reply_channel.send(
-                        from_number,
-                        "Message received! Working on it now...",
-                    )
+            # Only say something up front when earlier messages are still pending
+            if reply_channel and position > 1:
+                reply_channel.send(
+                    from_number,
+                    f"Message received! Message {position} in queue, will respond ASAP",
+                )
 
             # Periodic "still working" reminders every 60s
             done_event = threading.Event()

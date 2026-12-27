@@ -362,7 +362,7 @@ Your phone  ──text──▶  SendBlue  ──webhook──▶  ngrok tunnel 
 Your phone  ◀──iMessage──  SendBlue  ◀──API call──  DeepResearch agent ◀┘
 ```
 
-When someone texts the SendBlue number, SendBlue POSTs the message to your webhook. OpenJarvis sends an immediate "Message received!" acknowledgment, runs the DeepResearch agent, and sends the response back via iMessage.
+When someone texts the SendBlue number, SendBlue POSTs the message to your webhook. OpenJarvis runs the agent and sends the response back, with a "Still working!" note every 60 seconds if it takes longer.
 
 ### Setup (Browser UI)
 
@@ -519,8 +519,8 @@ curl -X POST https://api.sendblue.co/api/account/webhooks \
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| "Message received!" ack sent but no response | DeepResearch agent timed out or errored | Check server logs for errors |
-| No ack, no response | Webhook URL not reachable | Verify ngrok is running; re-register webhook URL |
+| Webhook answers 200 but no response arrives | Agent timed out or errored, or the sender is not in `SENDBLUE_ALLOWED_SENDERS` | Check server logs for errors |
+| No response, and no webhook request in the server logs | Webhook URL not reachable | Verify ngrok is running; re-register webhook URL |
 | "Disconnected" badge in Messaging tab | Server restarted without restoring bindings | Click "Reconnect" in the UI |
 | SendBlue returns 401 | Invalid API credentials | Re-enter API key and secret in Messaging tab |
 | "Contacts must text this number first" | Free tier requires verified contacts | Add the recipient in SendBlue dashboard under Contacts |
