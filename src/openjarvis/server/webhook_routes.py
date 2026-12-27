@@ -365,7 +365,9 @@ def create_webhook_router(
 
     @router.post("/sendblue")
     async def sendblue_incoming(request: Request) -> Response:
-        payload = await request.json()
+        from openjarvis.channels.sendblue import verify_signature
+
+        body = await request.body()
 
         # Get the SendBlue channel — may be passed at init or set later
         sb = sendblue_channel or getattr(request.app.state, "sendblue_channel", None)
@@ -375,9 +377,17 @@ def create_webhook_router(
         if sb is None or not getattr(sb, "webhook_secret", ""):
             logger.error("SendBlue webhook rejected: webhook_secret not configured.")
             return Response("Webhook secret not configured", status_code=403)
-        header_secret = request.headers.get("x-sendblue-secret", "")
-        if not hmac.compare_digest(header_secret, sb.webhook_secret):
-            return Response("Invalid secret", status_code=403)
+        signature = request.headers.get("x-sendblue-signature", "")
+        if not verify_signature(sb.webhook_secret, signature, body):
+            logger.warning("SendBlue webhook rejected: invalid signature.")
+            return Response("Invalid signature", status_code=403)
+
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            return Response("Invalid payload", status_code=400)
 
         # Ignore outbound status callbacks
         if payload.get("is_outbound", False):
@@ -387,6 +397,12 @@ def create_webhook_router(
         content = payload.get("content", "")
 
         if not from_number or not content:
+            return Response("OK", status_code=200)
+
+        # A valid signature only proves SendBlue sent this; anyone can text the
+        # number. Stay silent, so strangers learn nothing and cost nothing.
+        if not sb.is_allowed_sender(from_number):
+            logger.warning("SendBlue message ignored: sender is not allowed.")
             return Response("OK", status_code=200)
 
         # Capture sb for the closure

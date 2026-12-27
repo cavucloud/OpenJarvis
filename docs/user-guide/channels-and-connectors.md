@@ -25,11 +25,11 @@ OpenJarvis has two types of integrations:
    - You need a public URL — use [ngrok](https://ngrok.com/) to tunnel to your local server: `ngrok http 9001`
    - Register the webhook URL with SendBlue:
    ```bash
-   curl -X PUT https://api.sendblue.co/api/account/webhooks \
+   curl -X POST https://api.sendblue.co/api/account/webhooks \
      -H "sb-api-key-id: YOUR_KEY" \
      -H "sb-api-secret-key: YOUR_SECRET" \
      -H "Content-Type: application/json" \
-     -d '{"webhooks": {"receive": ["https://YOUR-NGROK-URL.ngrok-free.dev/webhooks/sendblue"]}}'
+     -d '{"type": "receive", "webhooks": [{"url": "https://YOUR-NGROK-URL.ngrok-free.dev/webhooks/sendblue", "secret": "YOUR_WEBHOOK_SECRET"}]}'
    ```
 
 ### How it works

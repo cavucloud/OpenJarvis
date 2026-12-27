@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import os
 import re as _re
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -2510,6 +2511,15 @@ def create_agent_manager_router(
                 detail="webhook_url is required",
             )
 
+        # Without a secret SendBlue does not sign requests, and /webhooks/sendblue
+        # rejects unsigned ones.
+        webhook_secret = os.environ.get("SENDBLUE_WEBHOOK_SECRET", "")
+        if not webhook_secret:
+            raise HTTPException(
+                status_code=400,
+                detail="SENDBLUE_WEBHOOK_SECRET is not set on the server",
+            )
+
         import httpx
 
         try:
@@ -2522,7 +2532,8 @@ def create_agent_manager_router(
                         "Content-Type": "application/json",
                     },
                     json={
-                        "receive": webhook_url,
+                        "type": "receive",
+                        "webhooks": [{"url": webhook_url, "secret": webhook_secret}],
                     },
                 )
             return {

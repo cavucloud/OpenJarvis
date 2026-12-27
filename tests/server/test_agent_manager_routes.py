@@ -72,7 +72,18 @@ class TestAgentManagerRoutes:
         assert resp.json()["numbers"] == ["+15551234567", "+15557654321"]
         instance.get.assert_awaited_once()
 
-    def test_sendblue_register_webhook_uses_async_http_client(self, client):
+    def test_sendblue_register_webhook_needs_secret(self, client, monkeypatch):
+        monkeypatch.delenv("SENDBLUE_WEBHOOK_SECRET", raising=False)
+        resp = client.post(
+            "/v1/channels/sendblue/register-webhook",
+            json={"webhook_url": "https://example.com/webhooks/sendblue"},
+        )
+        assert resp.status_code == 400
+
+    def test_sendblue_register_webhook_uses_async_http_client(
+        self, client, monkeypatch
+    ):
+        monkeypatch.setenv("SENDBLUE_WEBHOOK_SECRET", "hook-secret")
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"ok": True}
@@ -92,6 +103,15 @@ class TestAgentManagerRoutes:
         assert resp.status_code == 200
         assert resp.json()["registered"] is True
         instance.post.assert_awaited_once()
+        assert instance.post.await_args.kwargs["json"] == {
+            "type": "receive",
+            "webhooks": [
+                {
+                    "url": "https://example.com/webhooks/sendblue",
+                    "secret": "hook-secret",
+                }
+            ],
+        }
 
     def test_sendblue_test_message_uses_async_http_client(self, client):
         mock_resp = MagicMock()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from openjarvis.channels._stubs import BaseChannel, ChannelStatus
 from openjarvis.core.events import EventBus, EventType
@@ -52,6 +52,9 @@ class ChannelBridge:
         system: Any = None,
         agent_manager: Any = None,
         deep_research_agent: Any = None,
+        chat_handlers: Optional[
+            Dict[str, Callable[[List[Dict[str, str]]], str]]
+        ] = None,
     ) -> None:
         self._channels = channels
         self._session_store = session_store
@@ -59,6 +62,9 @@ class ChannelBridge:
         self._system = system
         self._agent_manager = agent_manager
         self._deep_research_agent = deep_research_agent
+        # Channel type -> function answering a conversation (role/content dicts,
+        # newest last). Takes precedence over the agents above for that channel.
+        self._chat_handlers = dict(chat_handlers or {})
         self._notification_timestamps: Dict[str, float] = {}
         self._subscribe_notifications()
 
@@ -255,8 +261,17 @@ class ChannelBridge:
                 f"Previous conversation:\n{context_str}\n\nCurrent message: {content}"
             )
 
-        # Try DeepResearchAgent first
-        if self._deep_research_agent is not None:
+        chat_handler = self._chat_handlers.get(channel_type)
+        if chat_handler is not None:
+            try:
+                response_text = chat_handler(history) or "No response."
+            except Exception:
+                logger.exception("Chat handler failed for %s", channel_type)
+                response_text = (
+                    "Sorry, I couldn't process that right now. Try again in a moment."
+                )
+        # Otherwise try DeepResearchAgent first
+        elif self._deep_research_agent is not None:
             try:
                 result = self._deep_research_agent.run(content)
                 response_text = result.content or "No results found."

@@ -6,6 +6,10 @@ full flow from incoming webhook -> bridge -> agent -> send response.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,6 +20,25 @@ from fastapi import FastAPI  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
 from openjarvis.core.registry import ChannelRegistry  # noqa: E402
+
+SENDER = "+19127130720"
+
+
+def _signature(body: bytes, secret: str = "testsecret", ts: int | None = None) -> str:
+    ts = int(time.time()) if ts is None else ts
+    mac = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256)
+    return f"t={ts},v1={mac.hexdigest()}"
+
+
+class SignedClient(TestClient):
+    """TestClient that signs JSON posts the way SendBlue does."""
+
+    def post(self, url, *, json, **kwargs):  # noqa: A002
+        import json as _json
+
+        body = _json.dumps(json).encode()
+        headers = {"x-sendblue-signature": _signature(body)}
+        return super().post(url, content=body, headers=headers, **kwargs)
 
 
 @pytest.fixture(autouse=True)
@@ -41,9 +64,9 @@ def sendblue_channel():
         api_key_id="test_key",
         api_secret_key="test_secret",
         from_number="+15551234567",
-        # Webhooks now fail closed without a secret, so configure one and have
-        # the test client send the matching header by default.
+        # Webhooks fail closed without a secret and a sender allowlist.
         webhook_secret="testsecret",
+        allowed_senders=[SENDER],
     )
     ch.connect()
     return ch
@@ -64,9 +87,9 @@ def webhook_app(mock_bridge, sendblue_channel):
 
 @pytest.fixture
 def client(webhook_app):
-    # Send the webhook secret by default so message-handling tests reach the
-    # bridge; fail-closed behavior is covered separately below.
-    return TestClient(webhook_app, headers={"x-sendblue-secret": "testsecret"})
+    # Signs every post so message-handling tests reach the bridge; fail-closed
+    # behavior is covered separately below.
+    return SignedClient(webhook_app)
 
 
 # ---------------------------------------------------------------------------
@@ -125,47 +148,41 @@ class TestSendBlueWebhook:
         assert resp.status_code == 200
         mock_bridge.handle_incoming.assert_not_called()
 
-    def test_webhook_secret_validation(self, mock_bridge):
-        """When a webhook secret is set, reject requests without it."""
-        from openjarvis.channels.sendblue import SendBlueChannel
-        from openjarvis.server.webhook_routes import create_webhook_router
-
-        ch = SendBlueChannel(
-            api_key_id="k",
-            api_secret_key="s",
-            from_number="+1555",
-            webhook_secret="mysecret",
-        )
-        ch.connect()
-
-        app = FastAPI()
-        router = create_webhook_router(bridge=mock_bridge, sendblue_channel=ch)
-        app.include_router(router)
-        c = TestClient(app)
-
-        # Without secret header -> rejected
-        resp = c.post(
+    @pytest.mark.parametrize(
+        "make_header",
+        [
+            lambda body: "",
+            lambda body: "garbage",
+            lambda body: _signature(body, secret="wrong"),
+            lambda body: _signature(body + b" "),
+            lambda body: _signature(body, ts=int(time.time()) - 301),
+            lambda body: _signature(body, ts=int(time.time()) + 301),
+            lambda body: _signature(body).replace("t=", "t=-"),
+            lambda body: _signature(body).split(",")[0],
+        ],
+    )
+    def test_bad_signature_is_rejected(self, webhook_app, mock_bridge, make_header):
+        body = json.dumps({"from_number": SENDER, "content": "Hello"}).encode()
+        resp = TestClient(webhook_app).post(
             "/webhooks/sendblue",
-            json={
-                "from_number": "+19127130720",
-                "content": "Hello",
-                "is_outbound": False,
-            },
+            content=body,
+            headers={"x-sendblue-signature": make_header(body)},
         )
         assert resp.status_code == 403
+        mock_bridge.handle_incoming.assert_not_called()
 
-        # With correct secret -> accepted
-        resp = c.post(
+    def test_unlisted_sender_is_ignored(self, client, mock_bridge, sendblue_channel):
+        sendblue_channel.send = MagicMock()
+        resp = client.post(
             "/webhooks/sendblue",
-            json={
-                "from_number": "+19127130720",
-                "content": "Hello",
-                "is_outbound": False,
-                "message_handle": "msg-002",
-            },
-            headers={"x-sendblue-secret": "mysecret"},
+            json={"from_number": "+15550000000", "content": "Hi", "is_outbound": False},
         )
         assert resp.status_code == 200
+        mock_bridge.handle_incoming.assert_not_called()
+        sendblue_channel.send.assert_not_called()
+
+    def test_signed_non_object_is_rejected(self, client):
+        assert client.post("/webhooks/sendblue", json=["x"]).status_code == 400
 
     def test_no_bridge_returns_200(self, sendblue_channel):
         """When no bridge exists, webhook should not crash."""
@@ -174,7 +191,7 @@ class TestSendBlueWebhook:
         app = FastAPI()
         router = create_webhook_router(bridge=None, sendblue_channel=sendblue_channel)
         app.include_router(router)
-        c = TestClient(app, headers={"x-sendblue-secret": "testsecret"})
+        c = SignedClient(app)
 
         resp = c.post(
             "/webhooks/sendblue",
@@ -204,6 +221,75 @@ class TestSendBlueWebhook:
         )
         assert resp.status_code == 403
         mock_bridge.handle_incoming.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Env wiring: texts reach the server's own agent
+# ---------------------------------------------------------------------------
+
+_ENV = {
+    "SENDBLUE_API_KEY_ID": "k",
+    "SENDBLUE_API_SECRET_KEY": "s",
+    "SENDBLUE_FROM_NUMBER": "+15551234567",
+    "SENDBLUE_WEBHOOK_SECRET": "testsecret",
+    "SENDBLUE_ALLOWED_SENDERS": "+1 (912) 713-0720, +15557654321",
+}
+
+
+class TestSendBlueEnvWiring:
+    @pytest.fixture
+    def make_app(self, monkeypatch, tmp_path):
+        from openjarvis.agents._stubs import AgentResult
+        from openjarvis.server import session_store
+        from openjarvis.server.app import create_app
+
+        monkeypatch.setattr(session_store, "get_config_dir", lambda: tmp_path)
+
+        def _make(env):
+            for name in _ENV:
+                monkeypatch.delenv(name, raising=False)
+            for name, value in env.items():
+                monkeypatch.setenv(name, value)
+            engine = MagicMock()
+            engine.engine_id = "mock"
+            agent = MagicMock()
+            agent.agent_id = "orchestrator"
+            agent._model = "test-model"
+            agent.run.side_effect = lambda text, context=None: AgentResult(
+                content=f"answer to {text}", turns=1
+            )
+            app = create_app(engine, "test-model", agent=agent, webhook_config={"x": 1})
+            return app, agent
+
+        return _make
+
+    def test_text_is_answered_by_the_server_agent(self, make_app):
+        app, agent = make_app(_ENV)
+        sent = []
+        app.state.sendblue_channel.send = lambda to, text, **kw: sent.append((to, text))
+        with SignedClient(app) as c:
+            for text in ("first", "second"):
+                resp = c.post(
+                    "/webhooks/sendblue",
+                    json={"from_number": SENDER, "content": text, "is_outbound": False},
+                )
+                assert resp.status_code == 200
+                deadline = time.time() + 10
+                while (SENDER, f"answer to {text}") not in sent:
+                    assert time.time() < deadline, sent
+                    time.sleep(0.02)
+
+        # The second turn carries the first exchange as real conversation history.
+        prior = agent.run.call_args.kwargs["context"].conversation.messages
+        assert [(m.role.value, m.content) for m in prior] == [
+            ("user", "first"),
+            ("assistant", "answer to first"),
+        ]
+
+    @pytest.mark.parametrize("name", sorted(_ENV))
+    def test_incomplete_env_is_not_wired(self, make_app, name):
+        app, _ = make_app({k: v for k, v in _ENV.items() if k != name})
+        assert getattr(app.state, "sendblue_channel", None) is None
 
 
 # ---------------------------------------------------------------------------

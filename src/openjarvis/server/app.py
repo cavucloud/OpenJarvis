@@ -33,6 +33,76 @@ _MANAGED_SHUTDOWN_GRACE_SECONDS = 0.25
 _MANAGED_SHUTDOWN_DRAIN_SECONDS = 10.0
 
 
+def _server_chat_handler(app: FastAPI):
+    """Return a function that answers a conversation exactly as web chat does.
+
+    It calls the ``/v1/chat/completions`` handler in-process, so a channel gets
+    the server's own agent, tools, memory and tracing. Call it from a worker
+    thread: it runs its own event loop.
+    """
+    import asyncio
+    from types import SimpleNamespace
+
+    from openjarvis.server.models import ChatCompletionRequest
+    from openjarvis.server.routes import chat_completions
+
+    def _answer(history: list[dict[str, str]]) -> str:
+        # Stored history is trimmed to a fixed length and may start mid-exchange.
+        start = next((i for i, m in enumerate(history) if m["role"] == "user"), 0)
+        body = ChatCompletionRequest(model=app.state.model, messages=history[start:])
+        response = asyncio.run(chat_completions(body, SimpleNamespace(app=app)))
+        return response.choices[0].message.content or ""
+
+    return _answer
+
+
+def _wire_sendblue_from_env(app: FastAPI) -> bool:
+    """Connect SendBlue to the server's own agent when the env configures it.
+
+    Needs all of ``SENDBLUE_API_KEY_ID``, ``SENDBLUE_API_SECRET_KEY``,
+    ``SENDBLUE_FROM_NUMBER``, ``SENDBLUE_WEBHOOK_SECRET`` and
+    ``SENDBLUE_ALLOWED_SENDERS``. Returns whether the channel was wired.
+    """
+    names = (
+        "SENDBLUE_API_KEY_ID",
+        "SENDBLUE_API_SECRET_KEY",
+        "SENDBLUE_FROM_NUMBER",
+        "SENDBLUE_WEBHOOK_SECRET",
+        "SENDBLUE_ALLOWED_SENDERS",
+    )
+    missing = [n for n in names if not os.environ.get(n, "").strip()]
+    if missing:
+        if len(missing) < len(names):
+            logger.warning("SendBlue not started, missing: %s", ", ".join(missing))
+        return False
+
+    from openjarvis.channels.sendblue import SendBlueChannel
+    from openjarvis.server.channel_bridge import ChannelBridge
+
+    channel = SendBlueChannel()
+    channel.connect()
+    handler = _server_chat_handler(app)
+
+    bridge = getattr(app.state, "channel_bridge", None)
+    if isinstance(bridge, ChannelBridge):
+        bridge._channels["sendblue"] = channel
+        bridge._chat_handlers["sendblue"] = handler
+    else:
+        from openjarvis.core.events import EventBus
+        from openjarvis.server.session_store import SessionStore
+
+        app.state.channel_bridge = ChannelBridge(
+            channels={"sendblue": channel},
+            session_store=SessionStore(),
+            bus=getattr(app.state, "bus", None) or EventBus(),
+            agent_manager=getattr(app.state, "agent_manager", None),
+            chat_handlers={"sendblue": handler},
+        )
+    app.state.sendblue_channel = channel
+    logger.info("SendBlue channel connected to the server agent")
+    return True
+
+
 def _restore_sendblue_bindings(app: FastAPI) -> None:
     """Restore SendBlue channel bindings from the database on startup.
 
@@ -484,8 +554,9 @@ def create_app(
     app.include_router(analytics_router)
     include_all_routes(app)
 
-    # Restore SendBlue channel bindings from database on startup
-    _restore_sendblue_bindings(app)
+    # SendBlue: env configuration wins; otherwise restore a binding from the database
+    if not _wire_sendblue_from_env(app):
+        _restore_sendblue_bindings(app)
 
     # Add security headers middleware
     try:
