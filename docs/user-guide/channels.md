@@ -395,14 +395,29 @@ ngrok http 8222
 Register the ngrok URL as your SendBlue webhook. You can do this via the API:
 
 ```bash
-curl -X PUT https://api.sendblue.co/api/account/webhooks \
+curl -X POST https://api.sendblue.co/api/account/webhooks \
   -H "sb-api-key-id: YOUR_KEY" \
   -H "sb-api-secret-key: YOUR_SECRET" \
   -H "Content-Type: application/json" \
-  -d '{"webhooks": {"receive": ["https://YOUR-NGROK-URL.ngrok-free.dev/webhooks/sendblue"]}}'
+  -d '{"type": "receive", "webhooks": [{"url": "https://YOUR-NGROK-URL.ngrok-free.dev/webhooks/sendblue", "secret": "YOUR_WEBHOOK_SECRET"}]}'
 ```
 
 Or set it in the SendBlue dashboard under **Webhooks**.
+
+### Server Setup with Environment Variables
+
+On a server with its own public HTTPS address no tunnel is needed. Set all five variables and `jarvis serve` connects SendBlue at startup, without a binding in the UI:
+
+| Variable | Value |
+|----------|-------|
+| `SENDBLUE_API_KEY_ID`, `SENDBLUE_API_SECRET_KEY` | API credentials from the SendBlue dashboard |
+| `SENDBLUE_FROM_NUMBER` | The SendBlue number (E.164) |
+| `SENDBLUE_WEBHOOK_SECRET` | The same secret you set on the webhook in SendBlue |
+| `SENDBLUE_ALLOWED_SENDERS` | Comma-separated numbers that may text the agent |
+
+Texts are then answered by the server's own agent, exactly as in web chat, instead of the DeepResearch agent. Only `POST /webhooks/sendblue` has to be public.
+
+`SENDBLUE_WEBHOOK_SECRET` and `SENDBLUE_ALLOWED_SENDERS` are needed for a binding made in the UI too: without the secret every webhook gets a 403, and messages from numbers that are not listed are ignored.
 
 ### SendBlue Free Tier Notes
 
@@ -433,10 +448,11 @@ ok = channel.send("+15551234567", "Hello from OpenJarvis!")
 
 The server exposes `POST /webhooks/sendblue` which:
 
-1. Sends an instant acknowledgment: "Message received! Researching your data now..."
-2. Routes the message to the DeepResearch agent via the ChannelBridge
-3. If processing takes >45 seconds, sends: "Still working -- complex query, hang tight..."
-4. Sends the full research response back via iMessage/SMS
+1. Verifies the `X-Sendblue-Signature` header (HMAC-SHA256, at most 5 minutes old)
+2. Ignores senders that are not in `SENDBLUE_ALLOWED_SENDERS`
+3. Sends an instant acknowledgment, and a reminder every 60 seconds while working
+4. Routes the message to the agent via the ChannelBridge
+5. Sends the response back via iMessage/SMS
 
 ### Constructor Parameters
 
@@ -445,7 +461,8 @@ The server exposes `POST /webhooks/sendblue` which:
 | `api_key_id` | `str` | `""` | SendBlue API key ID (falls back to `SENDBLUE_API_KEY_ID` env var) |
 | `api_secret_key` | `str` | `""` | SendBlue API secret key (falls back to `SENDBLUE_API_SECRET_KEY` env var) |
 | `from_number` | `str` | `""` | SendBlue phone number to send from (falls back to `SENDBLUE_FROM_NUMBER` env var) |
-| `webhook_secret` | `str` | `""` | Optional secret for verifying incoming webhook requests |
+| `webhook_secret` | `str` | `""` | Secret for verifying incoming webhook requests (falls back to `SENDBLUE_WEBHOOK_SECRET` env var) |
+| `allowed_senders` | `Iterable[str]` | `()` | Numbers whose messages are answered (falls back to `SENDBLUE_ALLOWED_SENDERS` env var) |
 | `bus` | `EventBus` | `None` | Event bus for publishing channel events |
 
 ### Configuration
@@ -488,11 +505,11 @@ SendBlue bindings are **automatically restored on server restart**. When `jarvis
 ngrok http 8222
 
 # Register the new webhook URL
-curl -X PUT https://api.sendblue.co/api/account/webhooks \
+curl -X POST https://api.sendblue.co/api/account/webhooks \
   -H "sb-api-key-id: YOUR_KEY" \
   -H "sb-api-secret-key: YOUR_SECRET" \
   -H "Content-Type: application/json" \
-  -d '{"webhooks": {"receive": ["https://NEW-NGROK-URL.ngrok-free.dev/webhooks/sendblue"]}}'
+  -d '{"type": "receive", "webhooks": [{"url": "https://NEW-NGROK-URL.ngrok-free.dev/webhooks/sendblue", "secret": "YOUR_WEBHOOK_SECRET"}]}'
 ```
 
 !!! tip "Stable tunnel URL"

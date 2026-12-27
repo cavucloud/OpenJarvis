@@ -8,9 +8,12 @@ API reference: https://docs.sendblue.com/api-v2/
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import os
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, Iterable, List, Optional
 
 from openjarvis.channels._stubs import (
     BaseChannel,
@@ -24,6 +27,40 @@ from openjarvis.core.registry import ChannelRegistry
 logger = logging.getLogger(__name__)
 
 _API_BASE = "https://api.sendblue.co"
+
+# Oldest (or most future-dated) signature accepted, per SendBlue's docs.
+_SIGNATURE_TOLERANCE_SECONDS = 300
+
+
+def verify_signature(secret: str, header: str, body: bytes) -> bool:
+    """Check an ``X-Sendblue-Signature`` header against the raw request body.
+
+    The header is ``t=<unix_timestamp>,v1=<hex>``, where ``v1`` is the
+    HMAC-SHA256 of ``<timestamp>.<raw body>`` keyed with the webhook secret.
+    Fails closed on an empty secret, a malformed header or a stale timestamp.
+    """
+    if not secret:
+        return False
+    parts = [p.strip().partition("=") for p in header.split(",")]
+    timestamp = next((v for k, _, v in parts if k == "t"), "")
+    signatures = [v for k, _, v in parts if k == "v1"]
+    if not (timestamp.isascii() and timestamp.isdigit() and len(timestamp) <= 12):
+        return False
+    if abs(time.time() - int(timestamp)) > _SIGNATURE_TOLERANCE_SECONDS:
+        return False
+    expected = hmac.new(
+        secret.encode("utf-8"), timestamp.encode("ascii") + b"." + body, hashlib.sha256
+    ).hexdigest()
+    return any(
+        hmac.compare_digest(expected.encode("ascii"), sig.encode("utf-8"))
+        for sig in signatures
+    )
+
+
+def _normalize_number(number: str) -> str:
+    """Reduce a phone number to ``+<digits>`` so formatting never matters."""
+    digits = "".join(c for c in number if c.isascii() and c.isdigit())
+    return f"+{digits}" if digits else ""
 
 
 @ChannelRegistry.register("sendblue")
@@ -41,7 +78,13 @@ class SendBlueChannel(BaseChannel):
         The SendBlue phone number to send from (E.164 format).
         Falls back to ``SENDBLUE_FROM_NUMBER`` env var.
     webhook_secret:
-        Optional secret for verifying incoming webhook requests.
+        Secret for verifying incoming webhook requests.  Falls back to the
+        ``SENDBLUE_WEBHOOK_SECRET`` env var.  Without it the webhook rejects
+        every request.
+    allowed_senders:
+        Phone numbers (E.164) whose messages are answered.  Falls back to the
+        comma-separated ``SENDBLUE_ALLOWED_SENDERS`` env var.  Without it no
+        incoming message is processed.
     bus:
         Optional event bus for publishing channel events.
     """
@@ -55,6 +98,7 @@ class SendBlueChannel(BaseChannel):
         api_secret_key: str = "",
         from_number: str = "",
         webhook_secret: str = "",
+        allowed_senders: Iterable[str] = (),
         bus: Optional[EventBus] = None,
     ) -> None:
         self._api_key_id = api_key_id or os.environ.get("SENDBLUE_API_KEY_ID", "")
@@ -62,7 +106,15 @@ class SendBlueChannel(BaseChannel):
             "SENDBLUE_API_SECRET_KEY", ""
         )
         self._from_number = from_number or os.environ.get("SENDBLUE_FROM_NUMBER", "")
-        self._webhook_secret = webhook_secret
+        self._webhook_secret = webhook_secret or os.environ.get(
+            "SENDBLUE_WEBHOOK_SECRET", ""
+        )
+        senders = allowed_senders or os.environ.get(
+            "SENDBLUE_ALLOWED_SENDERS", ""
+        ).split(",")
+        self._allowed_senders = frozenset(
+            n for n in map(_normalize_number, senders) if n
+        )
         self._bus = bus
         self._handlers: List[ChannelHandler] = []
         self._status = ChannelStatus.DISCONNECTED
@@ -208,6 +260,10 @@ class SendBlueChannel(BaseChannel):
     @property
     def webhook_secret(self) -> str:
         return self._webhook_secret
+
+    def is_allowed_sender(self, number: str) -> bool:
+        """Whether messages from *number* may reach the agent."""
+        return _normalize_number(number) in self._allowed_senders
 
     # -- internal helpers -------------------------------------------------------
 
