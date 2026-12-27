@@ -438,8 +438,7 @@ def create_webhook_router(
             if reply_channel and position > 1:
                 reply_channel.send(
                     from_number,
-                    f"Message received! Message {position} in"
-                    f" queue, will respond ASAP",
+                    f"Message received! Message {position} in queue, will respond ASAP",
                 )
 
             # Periodic "still working" reminders every 60s
