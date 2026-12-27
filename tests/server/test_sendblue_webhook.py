@@ -113,6 +113,20 @@ class TestSendBlueWebhook:
         )
         assert resp.status_code == 200
 
+    def test_only_the_answer_is_sent(self, client, sendblue_channel, monkeypatch):
+        sent = []
+        monkeypatch.setattr(
+            sendblue_channel, "send", lambda to, body, **kw: sent.append(body) or True
+        )
+        client.post(
+            "/webhooks/sendblue",
+            json={"from_number": SENDER, "content": "Hello Jarvis"},
+        )
+        deadline = time.time() + 5
+        while not sent and time.time() < deadline:
+            time.sleep(0.01)
+        assert sent == ["Here are your results..."]
+
     def test_outbound_status_callback_ignored(self, client, mock_bridge):
         resp = client.post(
             "/webhooks/sendblue",
