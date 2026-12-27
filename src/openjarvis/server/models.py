@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # ---------------------------------------------------------------------------
 # Request models
@@ -19,6 +19,34 @@ class ChatMessage(BaseModel):
     name: Optional[str] = None
     tool_calls: Optional[List[Dict[str, Any]]] = None
     tool_call_id: Optional[str] = None
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _flatten_content(cls, v: Any) -> Any:
+        """Accept OpenAI content-part lists as well as plain strings.
+
+        Clients such as Home Assistant send ``content`` as a list of
+        ``{"type": "text", "text": ...}`` parts. The text parts are joined
+        with newlines so every downstream consumer keeps seeing a string.
+        ``None`` (assistant tool-call turns) becomes ``""``. Any other part
+        type (images, audio, ...) is rejected with a clear error.
+        """
+        if v is None:
+            return ""
+        if isinstance(v, list):
+            texts: List[str] = []
+            for part in v:
+                kind = part.get("type") if isinstance(part, dict) else None
+                text = part.get("text") if isinstance(part, dict) else None
+                if kind == "text" and isinstance(text, str):
+                    texts.append(text)
+                    continue
+                raise ValueError(
+                    f"unsupported content part type {kind!r}; "
+                    "only 'text' parts are accepted"
+                )
+            return "\n".join(texts)
+        return v
 
 
 class ChatCompletionRequest(BaseModel):

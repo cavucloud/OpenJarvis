@@ -235,6 +235,89 @@ class TestMemoryServiceWiring:
         assert resp.status_code == 200
 
 
+_TEXT_PARTS = [
+    {"type": "text", "text": "Who are"},
+    {"type": "text", "text": "you?"},
+]
+
+
+class TestChatCompletionsContentParts:
+    """Home Assistant sends ``content`` as a list of text parts."""
+
+    def _app(self, *, agent=None):
+        spy = _SpyMemoryService()
+        app = create_app(
+            _make_engine(content="I am Jarvis"),
+            "test-model",
+            agent=agent,
+            memory_service=spy,
+            config=_test_config(),
+        )
+        return TestClient(app), spy
+
+    def _post(self, client, content, *, stream=False):
+        return client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": content}],
+                "stream": stream,
+            },
+        )
+
+    def test_non_streaming_text_parts(self):
+        client, spy = self._app()
+        resp = self._post(client, _TEXT_PARTS)
+        assert resp.status_code == 200
+        assert resp.json()["choices"][0]["message"]["content"] == "I am Jarvis"
+        assert spy.submissions == [("Who are\nyou?", "I am Jarvis")]
+
+    def test_streaming_text_parts(self):
+        client, spy = self._app()
+        resp = self._post(client, _TEXT_PARTS, stream=True)
+        assert resp.status_code == 200
+        assert "data:" in resp.text
+        assert "[DONE]" in resp.text
+        assert spy.submissions == [("Who are\nyou?", "Hello world")]
+
+    def test_agent_non_streaming_text_parts(self):
+        client, spy = self._app(agent=_make_agent(content="agent reply"))
+        resp = self._post(client, _TEXT_PARTS)
+        assert resp.status_code == 200
+        assert spy.submissions == [("Who are\nyou?", "agent reply")]
+
+    def test_agent_streaming_text_parts(self):
+        client, spy = self._app(agent=_make_agent(content="agent reply"))
+        resp = self._post(client, _TEXT_PARTS, stream=True)
+        assert resp.status_code == 200
+        assert "data:" in resp.text
+        assert spy.submissions == [("Who are\nyou?", "agent reply")]
+
+    def test_plain_string_still_works(self):
+        client, spy = self._app()
+        resp = self._post(client, "Who are you?")
+        assert resp.status_code == 200
+        assert spy.submissions == [("Who are you?", "I am Jarvis")]
+
+    def test_plain_string_streaming_still_works(self):
+        client, spy = self._app()
+        resp = self._post(client, "Who are you?", stream=True)
+        assert resp.status_code == 200
+        assert spy.submissions == [("Who are you?", "Hello world")]
+
+    def test_image_part_returns_clear_422(self):
+        client, _ = self._app()
+        resp = self._post(
+            client,
+            [
+                {"type": "text", "text": "What is this?"},
+                {"type": "image_url", "image_url": {"url": "data:..."}},
+            ],
+        )
+        assert resp.status_code == 422
+        assert "unsupported content part type 'image_url'" in resp.text
+
+
 class TestChatCompletions:
     def test_server_agent_cannot_use_default_grant_after_explicit_deny(self):
         from openjarvis.agents.orchestrator import OrchestratorAgent
