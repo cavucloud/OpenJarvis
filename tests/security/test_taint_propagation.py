@@ -21,11 +21,11 @@ class TestTaintSinkPolicy:
         ts = TaintSet.from_labels(TaintLabel.PII)
         assert check_taint("http_request", ts) is not None
 
-    def test_file_write_secret_blocked(self):
+    def test_file_write_is_not_a_sink(self):
         from openjarvis.security.taint import TaintLabel, TaintSet, check_taint
 
         ts = TaintSet.from_labels(TaintLabel.SECRET)
-        assert check_taint("file_write", ts) is not None
+        assert check_taint("file_write", ts) is None
 
 
 class _FakeTool:
@@ -67,6 +67,21 @@ class TestExecutorSessionTaint:
         )
         assert r2.success is False
         assert "Taint violation" in r2.content
+
+    def test_secret_then_file_write_is_allowed_but_outbound_is_not(self):
+        from openjarvis.core.types import ToolCall
+        from openjarvis.tools._stubs import ToolExecutor
+
+        reader = _FakeTool("file_read", "password: example-value-123")
+        writer = _FakeTool("file_write", "written")
+        http = _FakeTool("http_request", "ok", is_local=False)
+        ex = ToolExecutor([reader, writer, http])
+
+        assert ex.execute(ToolCall(id="1", name="file_read", arguments="{}")).success
+        assert ex.execute(ToolCall(id="2", name="file_write", arguments="{}")).success
+        sent = ex.execute(ToolCall(id="3", name="http_request", arguments="{}"))
+        assert sent.success is False
+        assert "Taint violation" in sent.content
 
     def test_untrusted_output_with_injection_is_fenced(self):
         from openjarvis.core.types import ToolCall
