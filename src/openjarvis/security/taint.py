@@ -54,8 +54,10 @@ SINK_POLICY: Dict[str, Set[TaintLabel]] = {
     "channel_send": {TaintLabel.SECRET},
     "channel_tools": {TaintLabel.SECRET},
     "code_interpreter": {TaintLabel.SECRET},
-    # File writes can stage data for later exfiltration; block secrets.
-    "file_write": {TaintLabel.SECRET},
+    # file_write is deliberately not a sink. Taint covers the whole conversation and
+    # the secret patterns are loose, so one config file read earlier blocked every
+    # later note. Writes stay local and bounded by [security] allowed_dirs and the
+    # sensitive-file check; the outbound tools above still refuse tainted data.
 }
 
 # Patterns for auto-detecting taint in text
